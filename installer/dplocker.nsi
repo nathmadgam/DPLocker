@@ -1,4 +1,4 @@
-; DPLocker installer. Build with: makensis -DVERSION=1.0.0 installer/dplocker.nsi
+; DPLocker installer. Build with: makensis -DVERSION=2.0.0 installer/dplocker.nsi
 ; The installed app is the same DPLocker.exe as the portable one. Run from Program Files
 ; it keeps every locked file on a USB drive the user picks, never on the PC.
 
@@ -80,7 +80,7 @@ Section "${APP_NAME} (required)" SectionApp
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
-  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" 72000
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" 16000
 SectionEnd
 
 Section "Desktop shortcut" SectionDesktop

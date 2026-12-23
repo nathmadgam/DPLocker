@@ -1,3 +1,3 @@
 dist/
-rsrc_*.syso
+target/
 *.exe

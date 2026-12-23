@@ -1,3 +1,4 @@
 #!/bin/sh
-# Saves a window, frame included, for the screenshot runs: linux_shot.sh <window id> <file>
-import -window "$1" -frame "$2"
+# Saves the window in front, frame included, for the screenshot runs. The first argument is
+# a toolkit handle that means nothing to X: linux_shot.sh <handle> <file>
+import -window "$(xdotool getactivewindow)" -frame "$2"

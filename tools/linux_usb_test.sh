@@ -10,7 +10,6 @@ device="$(lsblk -dno PATH,MODEL | awk '/scsi_debug/ {print $1; exit}')"
 mkfs.ext4 -q -L TESTSTICK "$device"
 mkdir -p "/media/Test Stick"
 mount "$device" "/media/Test Stick"
-export QT_QPA_PLATFORM=xcb
 titles() { xvfb-run -a sh -c "timeout 6 '$program' & sleep 4; xwininfo -root -tree"; }
 with="$(titles)"
 echo "$with" | grep -q "Set Up DPLocker" || { echo "The stick wasn't found:"; echo "$with"; exit 1; }
