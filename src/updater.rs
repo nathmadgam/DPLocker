@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use ureq::http::Uri;
+use ureq::tls::{RootCerts, TlsConfig};
 
 const LATEST: &str = "https://api.github.com/repos/nathmadgam/DPLocker/releases/latest";
 const CHECKSUMS: &str = "SHA256SUMS.txt";
@@ -88,6 +89,8 @@ fn is_trusted(address: &Uri) -> bool {
 }
 
 fn download(address: &str, limit: u64, time: Duration) -> Result<Vec<u8>, String> {
+    // Fails only when it is already chosen.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(time))
         .https_only(true)
@@ -95,6 +98,7 @@ fn download(address: &str, limit: u64, time: Duration) -> Result<Vec<u8>, String
         .max_redirects(0)
         .max_redirects_will_error(false)
         .user_agent(USER_AGENT)
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .build()
         .into();
     let mut address = address.to_string();

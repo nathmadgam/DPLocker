@@ -27,6 +27,7 @@ jobs:
             ~/.cargo/registry
             target
           key: rust-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-
       - name: Build
         run: |
           ./build.sh

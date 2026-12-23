@@ -28,6 +28,10 @@ required-features = ["dptest"]
 name = "locker"
 required-features = ["dptest"]
 
+[[test]]
+name = "versions"
+required-features = ["dptest"]
+
 [dependencies]
 aes-gcm = "0.11.1"
 argon2 = "0.6.0"
@@ -41,13 +45,14 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 lopdf = "0.48.0"
 qrcodegen = "1.8.0"
 quick-xml = "0.43.0"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 scrypt = "0.12.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
 subtle = "2.6.1"
-ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 wxdragon = { version = "0.9.25", default-features = false }
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
