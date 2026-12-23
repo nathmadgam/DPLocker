@@ -24,6 +24,8 @@ DPLocker turns a USB stick into a private file locker. Your documents are encryp
 
 It fits the documents a small business or a person keeps on a USB stick. Invoices, contracts, reports, spreadsheets. It keeps them private if the stick is lost or shared.
 
+<p align="center"><img src="docs/screenshot-linux.png" alt="DPLocker on Linux" width="620"><br>The same locker on Linux</p>
+
 ## Features
 
 Encrypted at rest. Every file's contents and its name use AES-256-GCM, with a key derived from your password (scrypt). An imaged drive shows only random data.
