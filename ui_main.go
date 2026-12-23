@@ -491,7 +491,7 @@ func (main *mainWindow) refresh() {
 	}
 	total, free := diskSpace(storageBase)
 	if total > 0 {
-		main.space.SetText(fmt.Sprintf("%s  %s free of %s", driveName(storageBase), formatSize(free), formatSize(total)))
+		main.space.SetText(fmt.Sprintf("%s free of %s", formatSize(free), formatSize(total)))
 	}
 	main.fillList()
 }

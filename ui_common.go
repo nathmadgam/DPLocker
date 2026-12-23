@@ -60,7 +60,10 @@ func themeIcon(fallback qt.QStyle__StandardPixmap, names ...string) *qt.QIcon {
 			return icon
 		}
 	}
-	return qt.QApplication_Style().StandardIcon(fallback, nil, nil)
+	if icon := qt.QApplication_Style().StandardIcon(fallback, nil, nil); !icon.IsNull() {
+		return icon
+	}
+	return qt.QGuiApplication_WindowIcon()
 }
 
 func alertPixmap(icon qt.QStyle__StandardPixmap, size int) *qt.QPixmap {
@@ -295,11 +298,15 @@ func setName(object *qt.QObject, name string) {
 	object.SetProperty("objectName", qt.NewQVariant11(name))
 }
 
-// "USB Drive (E:)", or just "E:" when the drive has no label.
+// "USB Drive (E:)", or just "E:" when the drive has no label. Linux has long mount paths
+// instead of letters, so there the label is enough.
 func storageTitle() string {
 	name := driveName(storageBase)
 	for _, drive := range removableDrives() {
 		if driveName(drive.Path) == name && drive.Label != "" && drive.Label != name {
+			if strings.HasPrefix(name, "/") {
+				return drive.Label
+			}
 			return drive.Label + " (" + name + ")"
 		}
 	}
