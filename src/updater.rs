@@ -89,7 +89,10 @@ fn is_trusted(address: &Uri) -> bool {
 }
 
 fn download(address: &str, limit: u64, time: Duration) -> Result<Vec<u8>, String> {
-    // Fails only when it is already chosen.
+    // Only public release files travel here, so ring's missing post-quantum exchange doesn't
+    // matter. The other choice puts the build computer's folder names into the program.
+    // This fails only when it is already chosen.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(time))
