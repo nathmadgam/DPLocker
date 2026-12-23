@@ -7,12 +7,11 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base32"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,7 +67,6 @@ func ensureMasterKey(data *authData, password string) ([]byte, error) {
 
 var (
 	authMutex       sync.Mutex
-	sessionToken    string
 	pendingSecret   string
 	lastUsedStep    int64
 	failedAttempts  int
@@ -148,18 +146,6 @@ func otpauthURI(secret, account string) string {
 		label, secret, url.QueryEscape(totpIssuer), totpPeriodSeconds)
 }
 
-func qrDataURI(content string) string {
-	png, err := qrcode.Encode(content, qrcode.Medium, 280)
-	if err != nil {
-		return ""
-	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-}
-
-func readJSON(request *http.Request, target any) bool {
-	return json.NewDecoder(http.MaxBytesReader(nil, request.Body, 64*1024)).Decode(target) == nil
-}
-
 // Must be called with authMutex held. Lockout doubles each time it triggers.
 func checkLockout() (bool, string) {
 	if time.Now().Before(lockedUntil) {
@@ -196,236 +182,151 @@ func verifyCredentials(data *authData, password, code string) (bool, string) {
 	return true, ""
 }
 
-func startSession() string {
-	sessionToken = randomToken()
-	return sessionToken
-}
-
-// File APIs need a session from a successful login on top of the launch token.
-func requireSession(next http.HandlerFunc) http.HandlerFunc {
-	return requireToken(func(writer http.ResponseWriter, request *http.Request) {
-		provided := request.Header.Get("X-Session")
-		if provided == "" {
-			provided = request.URL.Query().Get("s")
-		}
-		authMutex.Lock()
-		valid := sessionToken != "" && hmac.Equal([]byte(provided), []byte(sessionToken))
-		authMutex.Unlock()
-		if !valid {
-			http.Error(writer, "locked", http.StatusUnauthorized)
-			return
-		}
-		next(writer, request)
-	})
-}
-
-func handleAuthStatus(writer http.ResponseWriter, request *http.Request) {
-	if rootDirectory == "" {
-		writeJSON(writer, map[string]any{"needsDrive": true})
-		return
+func qrPNG(content string) []byte {
+	png, err := qrcode.Encode(content, qrcode.Medium, 280)
+	if err != nil {
+		return nil
 	}
+	return png
+}
+
+func isConfigured() bool {
 	_, configured := loadAuth()
-	writeJSON(writer, map[string]any{"configured": configured, "drive": storageBase, "portable": portable})
+	return configured
 }
 
-func handleSetupBegin(writer http.ResponseWriter, request *http.Request) {
-	var body struct {
-		AccountName string `json:"accountName"`
-	}
-	readJSON(request, &body)
+// Starts linking an authenticator: makes a new secret and the QR code that carries it.
+// Nothing is saved until finishSetup or finishRelink gets a matching code.
+func beginLink(accountName string) (secret string, qr []byte) {
 	authMutex.Lock()
 	defer authMutex.Unlock()
-	// Setup without a session is only allowed before a password exists.
-	if _, configured := loadAuth(); configured && request.Header.Get("X-Session") != sessionToken {
-		http.Error(writer, "already configured", http.StatusForbidden)
-		return
-	}
-	account := strings.TrimSpace(body.AccountName)
+	account := strings.TrimSpace(accountName)
 	if account == "" {
 		account = "USB Drive"
 	}
 	pendingSecret = newSecret()
-	uri := otpauthURI(pendingSecret, account)
-	writeJSON(writer, map[string]any{"secret": pendingSecret, "uri": uri, "qr": qrDataURI(uri)})
+	return pendingSecret, qrPNG(otpauthURI(pendingSecret, account))
 }
 
-func handleSetupFinish(writer http.ResponseWriter, request *http.Request) {
-	var body struct {
-		Password    string `json:"password"`
-		Code        string `json:"code"`
-		AccountName string `json:"accountName"`
-	}
-	if !readJSON(request, &body) {
-		http.Error(writer, "bad request", http.StatusBadRequest)
-		return
-	}
+// First run: stores the password and authenticator, then opens the new locker.
+func finishSetup(password, code, accountName string) error {
 	authMutex.Lock()
 	defer authMutex.Unlock()
 	if _, configured := loadAuth(); configured {
-		http.Error(writer, "already configured", http.StatusForbidden)
-		return
+		return errors.New("This drive already has a locker.")
 	}
-	if len(body.Password) < minPasswordLength {
-		writeJSON(writer, map[string]any{"ok": false, "message": fmt.Sprintf("Password needs at least %d characters.", minPasswordLength)})
-		return
+	if len(password) < minPasswordLength {
+		return fmt.Errorf("Password needs at least %d characters.", minPasswordLength)
 	}
-	step, ok := verifyTotp(pendingSecret, body.Code)
+	step, ok := verifyTotp(pendingSecret, code)
 	if pendingSecret == "" || !ok {
-		writeJSON(writer, map[string]any{"ok": false, "message": "That code doesn’t match. Check the authenticator and try again."})
-		return
+		return errors.New("That code doesn’t match. Check the authenticator and try again.")
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not secure password."})
-		return
+		return errors.New("Could not secure password.")
 	}
-	data := &authData{PasswordHash: string(hash), TotpSecret: pendingSecret, AccountName: body.AccountName}
+	data := &authData{PasswordHash: string(hash), TotpSecret: pendingSecret, AccountName: accountName}
 	if err := saveAuth(data); err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not save settings: " + err.Error()})
-		return
+		return errors.New("Could not save settings: " + err.Error())
 	}
-	key, err := ensureMasterKey(data, body.Password)
+	key, err := ensureMasterKey(data, password)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not set up encryption."})
-		return
+		return errors.New("Could not set up encryption.")
 	}
 	if err := unlockVault(key); err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not open the locker: " + err.Error()})
-		return
+		return errors.New("Could not open the locker: " + err.Error())
 	}
 	pendingSecret = ""
 	lastUsedStep = step
-	writeJSON(writer, map[string]any{"ok": true, "session": startSession()})
+	return nil
 }
 
-func handleLogin(writer http.ResponseWriter, request *http.Request) {
-	var body struct {
-		Password string `json:"password"`
-		Code     string `json:"code"`
-	}
-	if !readJSON(request, &body) {
-		http.Error(writer, "bad request", http.StatusBadRequest)
-		return
-	}
+func login(password, code string) error {
 	authMutex.Lock()
 	defer authMutex.Unlock()
 	data, configured := loadAuth()
 	if !configured {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Not set up yet."})
-		return
+		return errors.New("Not set up yet.")
 	}
-	if ok, message := verifyCredentials(data, body.Password, body.Code); !ok {
-		writeJSON(writer, map[string]any{"ok": false, "message": message})
-		return
+	if ok, message := verifyCredentials(data, password, code); !ok {
+		return errors.New(message)
 	}
-	key, err := ensureMasterKey(data, body.Password)
+	key, err := ensureMasterKey(data, password)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not unlock encryption."})
-		return
+		return errors.New("Could not unlock encryption.")
 	}
 	if err := unlockVault(key); err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not open the locker: " + err.Error()})
-		return
+		return errors.New("Could not open the locker: " + err.Error())
 	}
-	writeJSON(writer, map[string]any{"ok": true, "session": startSession()})
+	return nil
 }
 
-func handleLogout(writer http.ResponseWriter, request *http.Request) {
-	authMutex.Lock()
-	sessionToken = ""
-	authMutex.Unlock()
-	lockVault()
-	writer.WriteHeader(http.StatusNoContent)
-}
-
-func handleChangePassword(writer http.ResponseWriter, request *http.Request) {
-	var body struct {
-		CurrentPassword string `json:"currentPassword"`
-		Code            string `json:"code"`
-		NewPassword     string `json:"newPassword"`
-	}
-	if !readJSON(request, &body) {
-		http.Error(writer, "bad request", http.StatusBadRequest)
-		return
-	}
+func changePassword(currentPassword, code, newPassword string) error {
 	authMutex.Lock()
 	defer authMutex.Unlock()
-	data, _ := loadAuth()
-	if len(body.NewPassword) < minPasswordLength {
-		writeJSON(writer, map[string]any{"ok": false, "message": fmt.Sprintf("New password needs at least %d characters.", minPasswordLength)})
-		return
+	data, configured := loadAuth()
+	if !configured {
+		return errors.New("Could not read encryption settings.")
 	}
-	if ok, message := verifyCredentials(data, body.CurrentPassword, body.Code); !ok {
-		writeJSON(writer, map[string]any{"ok": false, "message": message})
-		return
+	if len(newPassword) < minPasswordLength {
+		return fmt.Errorf("New password needs at least %d characters.", minPasswordLength)
+	}
+	if ok, message := verifyCredentials(data, currentPassword, code); !ok {
+		return errors.New(message)
 	}
 	// Re-wrap the master key under the new password so files never need re-encrypting.
 	salt, err := hex.DecodeString(data.KdfSalt)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not read encryption settings."})
-		return
+		return errors.New("Could not read encryption settings.")
 	}
-	key, err := unwrapKey(body.CurrentPassword, salt, data.WrappedKey)
+	key, err := unwrapKey(currentPassword, salt, data.WrappedKey)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Wrong password or code."})
-		return
+		return errors.New("Wrong password or code.")
 	}
 	newSalt := randomBytes(16)
-	wrapped, err := wrapKey(body.NewPassword, newSalt, key)
+	wrapped, err := wrapKey(newPassword, newSalt, key)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not re-encrypt the key."})
-		return
+		return errors.New("Could not re-encrypt the key.")
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not secure password."})
-		return
+		return errors.New("Could not secure password.")
 	}
 	data.PasswordHash = string(hash)
 	data.KdfSalt = hex.EncodeToString(newSalt)
 	data.WrappedKey = wrapped
 	if err := saveAuth(data); err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not save: " + err.Error()})
-		return
+		return errors.New("Could not save: " + err.Error())
 	}
-	writeJSON(writer, map[string]any{"ok": true})
+	return nil
 }
 
 // Switches to a new authenticator secret; needs the password and a code from the NEW entry.
-func handleRelinkFinish(writer http.ResponseWriter, request *http.Request) {
-	var body struct {
-		Password    string `json:"password"`
-		Code        string `json:"code"`
-		AccountName string `json:"accountName"`
-	}
-	if !readJSON(request, &body) {
-		http.Error(writer, "bad request", http.StatusBadRequest)
-		return
-	}
+func finishRelink(password, code, accountName string) error {
 	authMutex.Lock()
 	defer authMutex.Unlock()
-	data, _ := loadAuth()
+	data, configured := loadAuth()
+	if !configured {
+		return errors.New("Could not read encryption settings.")
+	}
 	if locked, message := checkLockout(); locked {
-		writeJSON(writer, map[string]any{"ok": false, "message": message})
-		return
+		return errors.New(message)
 	}
-	if bcrypt.CompareHashAndPassword([]byte(data.PasswordHash), []byte(body.Password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(data.PasswordHash), []byte(password)) != nil {
 		registerFailure()
-		writeJSON(writer, map[string]any{"ok": false, "message": "Wrong password."})
-		return
+		return errors.New("Wrong password.")
 	}
-	step, ok := verifyTotp(pendingSecret, body.Code)
+	step, ok := verifyTotp(pendingSecret, code)
 	if pendingSecret == "" || !ok {
-		writeJSON(writer, map[string]any{"ok": false, "message": "That code doesn’t match the new QR code."})
-		return
+		return errors.New("That code doesn’t match the new QR code.")
 	}
 	data.TotpSecret = pendingSecret
-	data.AccountName = body.AccountName
+	data.AccountName = accountName
 	if err := saveAuth(data); err != nil {
-		writeJSON(writer, map[string]any{"ok": false, "message": "Could not save: " + err.Error()})
-		return
+		return errors.New("Could not save: " + err.Error())
 	}
 	pendingSecret = ""
 	lastUsedStep = step
-	writeJSON(writer, map[string]any{"ok": true})
+	return nil
 }

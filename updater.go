@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,7 +76,8 @@ func isNewer(candidate, current string) bool {
 
 var updateClient = &http.Client{Timeout: 30 * time.Second}
 
-func fetchLatestRelease() (*releaseInfo, error) {
+// A variable so tests can stand in for GitHub.
+var fetchLatestRelease = func() (*releaseInfo, error) {
 	request, _ := http.NewRequest(http.MethodGet, updateCheckURL, nil)
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("User-Agent", "DPLocker/"+appVersion)
@@ -97,7 +99,13 @@ func fetchLatestRelease() (*releaseInfo, error) {
 	return &release, nil
 }
 
+// Linux copies only tell the user about a new version; they don't replace themselves.
+const canInstallUpdates = runtime.GOOS == "windows"
+
 func expectedAssetName(version string) string {
+	if runtime.GOOS == "linux" {
+		return "DPLocker-" + version + "-linux-x86_64.tar.gz"
+	}
 	if portable {
 		return "DPLocker-" + version + "-portable.zip"
 	}
@@ -164,95 +172,80 @@ func checksumFor(sums []byte, name string) string {
 	return ""
 }
 
-func handleUpdateCheck(writer http.ResponseWriter, request *http.Request) {
-	settings := loadSettings()
-	if settings.UpdateCheckDisabled && request.URL.Query().Get("force") != "1" {
-		writeJSON(writer, map[string]any{"available": false, "disabled": true})
-		return
-	}
+type updateStatus struct {
+	Available bool
+	Version   string
+	Notes     string
+	Page      string
+	Skipped   bool
+}
+
+func checkForUpdate() (updateStatus, error) {
 	release, err := fetchLatestRelease()
 	if err != nil {
-		writeJSON(writer, map[string]any{"available": false, "message": err.Error()})
-		return
+		return updateStatus{}, err
 	}
 	version := strings.TrimPrefix(release.TagName, "v")
 	updateMutex.Lock()
 	latestCached = release
 	updateMutex.Unlock()
-	available := !release.Draft && isNewer(version, appVersion) && findAsset(release, expectedAssetName(version)) != nil
-	writeJSON(writer, map[string]any{
-		"available": available, "version": version, "current": appVersion, "notes": release.Body,
-		"skipped": settings.SkippedVersion == version, "page": release.HTMLURL,
-	})
+	return updateStatus{
+		Available: !release.Draft && isNewer(version, appVersion) && findAsset(release, expectedAssetName(version)) != nil,
+		Version:   version, Notes: release.Body, Page: release.HTMLURL,
+		Skipped: loadSettings().SkippedVersion == version,
+	}, nil
 }
 
-// Downloads, verifies and applies the update the user asked for.
-func handleUpdateInstall(writer http.ResponseWriter, request *http.Request) {
-	if request.Method != http.MethodPost {
-		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
+// Downloads, verifies and applies the update the user asked for. The caller must close
+// the app when this succeeds.
+func installUpdate() error {
 	updateMutex.Lock()
 	release := latestCached
 	if updating {
 		updateMutex.Unlock()
-		writeJSON(writer, map[string]any{"ok": false, "message": "An update is already running."})
-		return
+		return errors.New("An update is already running.")
 	}
 	updating = true
 	updateMutex.Unlock()
-	fail := func(message string) {
+	err := applyRelease(release)
+	if err != nil {
 		updateMutex.Lock()
 		updating = false
 		updateMutex.Unlock()
-		writeJSON(writer, map[string]any{"ok": false, "message": message})
 	}
+	return err
+}
+
+func applyRelease(release *releaseInfo) error {
 	if release == nil {
-		fail("Check for updates first.")
-		return
+		return errors.New("Check for updates first.")
 	}
 	version := strings.TrimPrefix(release.TagName, "v")
 	asset := findAsset(release, expectedAssetName(version))
 	sumsAsset := findAsset(release, checksumAssetName)
 	if asset == nil || sumsAsset == nil {
-		fail("This release is missing its download or checksum file.")
-		return
+		return errors.New("This release is missing its download or checksum file.")
 	}
 	sums, err := download(sumsAsset.URL, 64*1024)
 	if err != nil {
-		fail(err.Error())
-		return
+		return err
 	}
 	expected := checksumFor(sums, asset.Name)
 	if expected == "" {
-		fail("The checksum list doesn’t include " + asset.Name + ".")
-		return
+		return errors.New("The checksum list doesn’t include " + asset.Name + ".")
 	}
 	data, err := download(asset.URL, maxDownloadBytes)
 	if err != nil {
-		fail(err.Error())
-		return
+		return err
 	}
 	digest := sha256.Sum256(data)
 	if hex.EncodeToString(digest[:]) != expected {
-		fail("The download didn’t match its checksum, so it wasn’t installed.")
-		return
+		return errors.New("The download didn’t match its checksum, so it wasn’t installed.")
 	}
 	if portable {
-		err = applyPortableUpdate(data)
-	} else {
-		err = runInstaller(data, version)
+		return applyPortableUpdate(data)
 	}
-	if err != nil {
-		fail(err.Error())
-		return
-	}
-	writeJSON(writer, map[string]any{"ok": true, "version": version})
-	// Give the response time to reach the window before this copy exits.
-	go func() {
-		time.Sleep(700 * time.Millisecond)
-		os.Exit(0)
-	}()
+	return runInstaller(data, version)
 }
 
 // Windows lets a running exe be renamed but not overwritten, so the current exe steps

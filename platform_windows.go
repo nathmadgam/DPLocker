@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -24,7 +25,7 @@ func driveRoot(path string) string {
 
 // Windows reports USB flash drives and SD cards as DRIVE_REMOVABLE. Some USB SSDs
 // and enclosures report DRIVE_FIXED and are refused too.
-func isRemovableDrive(path string) bool {
+func isUSBDrive(path string) bool {
 	pointer, err := windows.UTF16PtrFromString(driveRoot(path))
 	if err != nil {
 		return false
@@ -44,14 +45,8 @@ func diskSpace(path string) (total, free uint64) {
 	return totalBytes, available
 }
 
-func showError(title, message string) {
-	titlePointer, _ := windows.UTF16PtrFromString(title)
-	messagePointer, _ := windows.UTF16PtrFromString(message)
-	windows.MessageBox(0, messagePointer, titlePointer, windows.MB_OK|windows.MB_ICONERROR)
-}
-
 // Lists ready removable drives (USB sticks, SD cards) as root paths like `E:\`.
-func removableDrives() []driveInfo {
+func usbDrives() []driveInfo {
 	mask, err := windows.GetLogicalDrives()
 	if err != nil {
 		return nil
@@ -62,7 +57,7 @@ func removableDrives() []driveInfo {
 			continue
 		}
 		root := string(rune('A'+index)) + `:\`
-		if !isRemovableDrive(root) {
+		if !isUSBDrive(root) {
 			continue
 		}
 		total, free := diskSpace(root)
@@ -87,10 +82,25 @@ func volumeLabel(root string) string {
 	return windows.UTF16ToString(name)
 }
 
+// "E:" for messages, instead of "E:\".
+func driveName(path string) string {
+	return strings.TrimSuffix(driveRoot(path), `\`)
+}
+
 func localCacheDirectory() string {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return os.TempDir()
 	}
 	return filepath.Join(base, "DPLocker")
+}
+
+// Opens a stored file in its default Windows app (Word, Excel, PDF reader...).
+func launchFile(path string) error {
+	operation, _ := windows.UTF16PtrFromString("open")
+	target, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, operation, target, nil, nil, windows.SW_SHOWNORMAL)
 }

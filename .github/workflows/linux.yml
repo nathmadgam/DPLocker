@@ -1,0 +1,44 @@
+name: Linux build and tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Qt and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ pkg-config qt6-base-dev \
+            qt6-svg-plugins breeze-icon-theme xvfb openbox imagemagick x11-utils dbus-x11 fonts-noto-core
+      - name: Build
+        run: ./build.sh
+      - name: Test the windows against throwaway lockers
+        env:
+          QT_QPA_PLATFORM: xcb
+          DPLOCKER_SHOT_COMMAND: sh tools/linux_shot.sh
+          DPLOCKER_SHOTS: ${{ github.workspace }}/dist/shots
+          XDG_CURRENT_DESKTOP: KDE
+        run: |
+          mkdir -p "$DPLOCKER_SHOTS"
+          xvfb-run -a -s "-screen 0 1280x900x24" sh -c 'openbox & sleep 1; go test -tags dptest -v -timeout 10m .'
+      - name: Test with a real removable drive
+        run: sudo sh tools/linux_usb_test.sh "dist/$(ls dist | grep -m1 linux-x86_64$)/DPLocker"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/shots
