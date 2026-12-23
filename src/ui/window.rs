@@ -137,7 +137,7 @@ pub enum Column {
 const COLUMNS: [(Column, &str, i32); 5] = [
     (Column::Name, "Name", 260),
     (Column::Type, "Type", 110),
-    (Column::Location, "Location", 160),
+    (Column::Location, "Location", 190),
     (Column::Added, "Date added", 140),
     (Column::Size, "Size", 80),
 ];

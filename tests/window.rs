@@ -612,6 +612,18 @@ fn choosing_a_drive() {
     std::env::remove_var("DPLOCKER_FAKE_DRIVES");
 }
 
+/// Windows must know the window takes dropped files. The drop itself ends in add_files,
+/// which other tests cover.
+fn accepts_dropped_files() {
+    let (_drive, _) = open_old_locker();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetPropW;
+        let name: Vec<u16> = "OleDropTargetInterface\0".encode_utf16().collect();
+        assert!(main_ui(move |main| unsafe { !GetPropW(main.frame.get_handle() as _, name.as_ptr()).is_null() }));
+    }
+}
+
 /// Typing in the search box must never move files to Trash.
 fn delete_key_in_search_edits_text() {
     let (_drive, locker) = open_old_locker();
@@ -654,6 +666,7 @@ const TESTS: &[(&str, fn())] = &[
     ("linking_a_new_authenticator", linking_a_new_authenticator),
     ("information_dialogs", information_dialogs),
     ("choosing_a_drive", choosing_a_drive),
+    ("accepts_dropped_files", accepts_dropped_files),
     ("delete_key_in_search_edits_text", delete_key_in_search_edits_text),
 ];
 
