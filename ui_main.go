@@ -58,21 +58,64 @@ type mainWindow struct {
 	cleanMetadata, selectAll, lock, detailsView, iconsView        *qt.QAction
 }
 
+// File dialogs start in Documents, then in the last folder used. Without this they would
+// start next to DPLocker, which for a portable copy is the USB drive itself.
+var lastFolder string
+
+func startFolder() string {
+	if lastFolder == "" {
+		lastFolder = qt.QStandardPaths_WritableLocation(qt.QStandardPaths__DocumentsLocation)
+	}
+	return lastFolder
+}
+
 // Replaced in tests, where nobody can click a system file dialog.
 var (
 	pickFilesToAdd = func(parent *qt.QWidget) []string {
-		return qt.QFileDialog_GetOpenFileNames4(parent, "Add Files", "", fileFilter())
+		paths := qt.QFileDialog_GetOpenFileNames4(parent, "Add Files", startFolder(), fileFilter())
+		if len(paths) > 0 {
+			lastFolder = filepath.Dir(paths[0])
+		}
+		return paths
 	}
 	pickExportFile = func(parent *qt.QWidget, name string) string {
-		return qt.QFileDialog_GetSaveFileName3(parent, "Export File", name)
+		path := qt.QFileDialog_GetSaveFileName3(parent, "Export File", filepath.Join(startFolder(), name))
+		if path != "" {
+			lastFolder = filepath.Dir(path)
+		}
+		return path
 	}
 	pickExportFolder = func(parent *qt.QWidget) string {
-		return qt.QFileDialog_GetExistingDirectory2(parent, "Export Files To")
+		folder := qt.QFileDialog_GetExistingDirectory3(parent, "Export Files To", startFolder())
+		if folder != "" {
+			lastFolder = folder
+		}
+		return folder
 	}
 )
 
 func trashIcon() *qt.QIcon {
 	return themeIcon(qt.QStyle__SP_TrashIcon, "user-trash")
+}
+
+// Icons for the folder list. Selected rows normally switch system icons to white, which
+// disappears on the light selection color of Windows 11, so both states look the same.
+func folderIcon(name string) *qt.QIcon {
+	var source *qt.QIcon
+	switch name {
+	case viewAll:
+		source = themeIcon(qt.QStyle__SP_DirIcon, "folder")
+	case viewRecent:
+		source = themeIcon(qt.QStyle__SP_FileDialogDetailedView, "document-open-recent")
+	case viewTrash:
+		source = trashIcon()
+	default:
+		return documentIcon(name)
+	}
+	pixmap := source.Pixmap2(20, 20)
+	icon := qt.NewQIcon2(pixmap)
+	icon.AddPixmap2(pixmap, qt.QIcon__Selected)
+	return icon
 }
 
 func newMainWindow() *mainWindow {
@@ -100,6 +143,16 @@ func newMainWindow() *mainWindow {
 		event.AcceptProposedAction()
 		// Let the program the files came from finish its side of the drag first.
 		mainthread.Start(func() { main.addFiles(paths) })
+	})
+	main.window.OnChangeEvent(func(super func(*qt.QEvent), event *qt.QEvent) {
+		super(event)
+		// The system switched between light and dark.
+		if event.Type() == qt.QEvent__PaletteChange {
+			for row := 0; row < main.folders.Count(); row++ {
+				item := main.folders.Item(row)
+				item.SetIcon(folderIcon(item.Data(entryRole).ToString()))
+			}
+		}
 	})
 	main.window.OnCloseEvent(func(super func(*qt.QCloseEvent), event *qt.QCloseEvent) {
 		if main.busy {
@@ -344,16 +397,7 @@ func (main *mainWindow) buildCentral() {
 		names = append(names, item.Folder)
 	}
 	for _, name := range append(names, viewTrash) {
-		icon := documentIcon(name)
-		switch name {
-		case viewAll:
-			icon = themeIcon(qt.QStyle__SP_DirIcon, "folder")
-		case viewRecent:
-			icon = themeIcon(qt.QStyle__SP_FileDialogDetailedView, "document-open-recent")
-		case viewTrash:
-			icon = trashIcon()
-		}
-		item := qt.NewQListWidgetItem3(icon, name)
+		item := qt.NewQListWidgetItem3(folderIcon(name), name)
 		item.SetData(entryRole, qt.NewQVariant11(name))
 		main.folders.AddItemWithItem(item)
 	}
