@@ -80,7 +80,7 @@ Section "${APP_NAME} (required)" SectionApp
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
-  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" 11000
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" 72000
 SectionEnd
 
 Section "Desktop shortcut" SectionDesktop

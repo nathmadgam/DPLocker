@@ -21,7 +21,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends g++ pkg-config qt6-base-dev \
-            qt6-svg-plugins breeze-icon-theme xvfb openbox imagemagick x11-utils dbus-x11 fonts-noto-core
+            libqt6svg6 breeze-icon-theme xvfb openbox imagemagick x11-utils dbus-x11 fonts-noto-core
       - name: Build
         run: ./build.sh
       - name: Test the windows against throwaway lockers

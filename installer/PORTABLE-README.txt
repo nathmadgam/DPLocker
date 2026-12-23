@@ -14,4 +14,4 @@ Don't lose your files:
 - There is no password recovery. Keep your password and authenticator safe.
 
 Needs Windows 10 or 11 (64-bit). DPLocker is open source under the MIT License;
-see LICENSE.txt. Bundled libraries are listed in THIRD_PARTY_NOTICES.txt.
+see LICENSE.txt. Third-party software is listed in THIRD_PARTY_NOTICES.txt.
